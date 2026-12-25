@@ -35,12 +35,15 @@ describe("nextTopicResponse", () => {
     }
   });
 
-  it("returns a null topic when all are used", async () => {
+  it("answers a specific error when no unused topic is left", async () => {
     await service.markUsed(1, "primer-articulo");
     await service.markUsed(2, "segundo-articulo");
     const res = await get(`Bearer ${TOKEN}`);
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ topic: null });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({
+      code: "NO_TOPICS_LEFT",
+      error: "No quedan temas sin usar en el plan del blog. Agrega temas nuevos para seguir creando artículos.",
+    });
   });
 
   it("rejects a missing, malformed or wrong token without revealing topics", async () => {
