@@ -6,10 +6,9 @@ import { parseFrontMatter } from "@/lib/blog/frontMatter";
 import { POST_RULES } from "@/lib/blog/rules";
 import { slugify } from "@/lib/blog/slug";
 import { SITE_URL } from "@/lib/constants";
-import type { PostStatus } from "@/lib/contracts/blog";
 import { ui } from "../../../_components/ui";
 import { createPostAction, updatePostAction } from "../actions";
-import type { EditorValues, SaveState } from "../types";
+import type { EditorValues, SavedPostInfo, SaveState } from "../types";
 import { CoverImageField } from "./CoverImageField";
 import { DangerZone } from "./DangerZone";
 import { MarkdownField } from "./MarkdownField";
@@ -18,27 +17,30 @@ import { TextField } from "./TextField";
 const IDLE: SaveState = { kind: "idle" };
 
 interface Props {
-  /** Absent when creating a new post. */
-  postId?: string;
   initial: EditorValues;
-  initialStatus: PostStatus | null;
+  /** Absent when creating a new post. */
+  post?: SavedPostInfo & { id: string };
 }
 
-export function PostEditor({ postId, initial, initialStatus }: Props) {
-  const action = postId ? updatePostAction.bind(null, postId) : createPostAction;
+export function PostEditor({ initial, post }: Props) {
+  const postId = post?.id;
+  // Kept in state, not read from props: a route refresh updates the props but
+  // not the typed values, which would make an old form look up to date.
+  const [saved, setSaved] = useState<SavedPostInfo | null>(post ? { status: post.status, version: post.version } : null);
+  const status = saved?.status ?? null;
+  const action = postId && saved ? updatePostAction.bind(null, postId, saved.version) : createPostAction;
   const [state, formAction, pending] = useActionState(action, IDLE);
   const [values, setValues] = useState(initial);
   // New posts derive the slug from the title until the slug is edited by hand.
   const [slugLocked, setSlugLocked] = useState(Boolean(postId));
 
-  // Status changes from saves (useActionState) and from the danger zone. Synced
+  // Changes come from saves (useActionState) and from the danger zone. Synced
   // during render when a new save result arrives, per React's guidance for
   // deriving state from changing inputs.
-  const [status, setStatus] = useState(initialStatus);
   const [handledState, setHandledState] = useState(state);
   if (state !== handledState) {
     setHandledState(state);
-    if (state.kind === "saved") setStatus(state.status);
+    if (state.kind === "saved") setSaved({ status: state.status, version: state.version });
   }
   const liveSlug = state.kind === "saved" ? state.slug : initial.slug;
   const errors = state.kind === "error" ? state.fieldErrors : {};
@@ -137,7 +139,7 @@ export function PostEditor({ postId, initial, initialStatus }: Props) {
         )}
       </div>
     </form>
-    {postId && <DangerZone postId={postId} isPublished={status === "published"} onStatusChange={setStatus} />}
+    {postId && saved && <DangerZone postId={postId} saved={saved} onSaved={setSaved} />}
     </>
   );
 }

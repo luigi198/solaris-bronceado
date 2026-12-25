@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { FailingDeleteStorage, MemoryStorage } from "../../../test/memoryStorage";
 import { fakeClock, setupTestDb } from "../../../test/mongo";
 import { ImageService } from "@/lib/images/imageService";
-import { NotFoundError, ValidationError } from "@/lib/errors";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { MongoPostRepository } from "@/lib/storage/mongo/postRepository";
 import { PostService } from "./postService";
 import { POSTS_PER_PAGE } from "./rules";
@@ -88,7 +88,7 @@ describe("PostService", () => {
 
   it("redirects old slugs of published posts after a rename", async () => {
     const post = await service.create(input(), "publish");
-    await service.update(post.id, input({ slug: "nuevo-slug" }), "publish");
+    await service.update(post.id, input({ slug: "nuevo-slug" }), "publish", post.updatedAt);
     expect(await service.findPublished("como-cuidar-tu-bronceado")).toEqual({ kind: "redirect", slug: "nuevo-slug" });
     // The old slug stays reserved so the redirect cannot be hijacked.
     expect(await fieldErrors(service.create(input(), "draft"))).toHaveProperty("slug");
@@ -97,21 +97,68 @@ describe("PostService", () => {
   it("keeps the original publish date on later edits", async () => {
     const post = await service.create(input(), "publish");
     clock.advance(86_400_000);
-    const updated = await service.update(post.id, input({ title: "Título nuevo" }), "publish");
+    const updated = await service.update(post.id, input({ title: "Título nuevo" }), "publish", post.updatedAt);
     expect(updated.publishedAt).toEqual(post.publishedAt);
     expect(updated.updatedAt.getTime()).toBe(clock.now());
   });
 
   it("applies publish rules when a published post is saved as a draft", async () => {
     const post = await service.create(input(), "publish");
-    const errors = await fieldErrors(service.update(post.id, input({ description: "", coverImage: null }), "draft"));
+    const errors = await fieldErrors(service.update(post.id, input({ description: "", coverImage: null }), "draft", post.updatedAt));
     expect(Object.keys(errors).sort()).toEqual(["coverImage", "description"]);
     expect((await service.getById(post.id)).description).toBe(post.description);
   });
 
   it("still allows incomplete saves of an unpublished draft", async () => {
     const draft = await service.create(input(), "draft");
-    await expect(service.update(draft.id, input({ description: "" }), "draft")).resolves.toMatchObject({ status: "draft" });
+    await expect(service.update(draft.id, input({ description: "" }), "draft", draft.updatedAt)).resolves.toMatchObject({ status: "draft" });
+  });
+
+  describe("when the post changed after the editor opened it", () => {
+    const newCover = { url: `${IMAGE_BASE}/blog/new-1200x800.webp`, alt: "Portada nueva", width: 1200, height: 800 };
+
+    it("refuses the save and keeps the cover added meanwhile", async () => {
+      const opened = await service.create(input({ coverImage: null }), "draft");
+      clock.advance(1000);
+      await service.setCover(opened.id, newCover, false);
+      clock.advance(1000);
+      const save = service.update(opened.id, input({ title: "Título nuevo", coverImage: null }), "draft", opened.updatedAt);
+      await expect(save).rejects.toBeInstanceOf(ConflictError);
+      expect(await service.getById(opened.id)).toMatchObject({ title: opened.title, coverImage: newCover });
+    });
+
+    it("refuses to unpublish, so the old tab cannot pass as up to date", async () => {
+      const opened = await service.create(input(), "publish");
+      clock.advance(1000);
+      await service.setCover(opened.id, newCover, false);
+      await expect(service.unpublish(opened.id, opened.updatedAt)).rejects.toBeInstanceOf(ConflictError);
+      expect((await service.getById(opened.id)).status).toBe("published");
+    });
+
+    it("reports a deleted post as missing", async () => {
+      const opened = await service.create(input(), "draft");
+      await service.delete(opened.id);
+      await expect(service.update(opened.id, input(), "draft", opened.updatedAt)).rejects.toBeInstanceOf(NotFoundError);
+      await expect(service.unpublish(opened.id, opened.updatedAt)).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it("lets only one of two simultaneous saves through", async () => {
+      const opened = await service.create(input(), "draft");
+      clock.advance(1000);
+      const results = await Promise.allSettled(
+        ["Primer título", "Segundo título"].map((title) => service.update(opened.id, input({ title }), "draft", opened.updatedAt)),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    });
+
+    it("accepts consecutive saves that carry the latest version", async () => {
+      const opened = await service.create(input(), "draft");
+      clock.advance(1000);
+      const first = await service.update(opened.id, input({ title: "Primer título" }), "draft", opened.updatedAt);
+      clock.advance(1000);
+      const second = await service.update(opened.id, input({ title: "Segundo título" }), "draft", first.updatedAt);
+      expect(second.title).toBe("Segundo título");
+    });
   });
 
   it("lists recent published posts without drafts, newest first", async () => {
@@ -126,7 +173,7 @@ describe("PostService", () => {
 
   it("unpublishes and deletes", async () => {
     const post = await service.create(input(), "publish");
-    await service.unpublish(post.id);
+    await service.unpublish(post.id, post.updatedAt);
     expect(await service.findPublished(post.slug)).toEqual({ kind: "missing" });
     await service.delete(post.id);
     await expect(service.getById(post.id)).rejects.toBeInstanceOf(NotFoundError);

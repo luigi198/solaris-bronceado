@@ -13,7 +13,7 @@ export default async function NewPostPage() {
   return (
     <>
       <h1 className="text-2xl font-bold text-brand-navy mb-6">Nuevo artículo</h1>
-      <PostEditor initial={EMPTY_EDITOR_VALUES} initialStatus={null} />
+      <PostEditor initial={EMPTY_EDITOR_VALUES} />
     </>
   );
 }

@@ -1,8 +1,9 @@
 import type { Clock } from "@/lib/contracts/auth";
 import type { DraftSummary, ImageBrief, Post, PostImage, PostRepository, PostSummary } from "@/lib/contracts/blog";
 import type { ImageRemover } from "@/lib/contracts/images";
-import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
+import { ConflictError, ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
+import { postChanged, postNotFound, slugTaken, withSlugConflictMapped } from "./postErrors";
 import { postImageUrls, unreferencedImages } from "./postImages";
 import { POSTS_PER_PAGE } from "./rules";
 import { validateImageBrief, validatePost, type PostInput, type SaveIntent } from "./validation";
@@ -21,11 +22,6 @@ export interface PublishedListing {
 const NO_IMAGE_BRIEF: ImageBrief = { imagePrompt: null, imageAlt: null };
 /** Tries to save a cover while someone else keeps editing the same post. */
 const MAX_COVER_ATTEMPTS = 3;
-const SLUG_TAKEN_MESSAGE = "Ya existe un artículo con este slug.";
-
-function postNotFound(id: string): NotFoundError {
-  return new NotFoundError(`No existe el artículo ${id}.`);
-}
 
 export class PostService {
   constructor(
@@ -39,7 +35,7 @@ export class PostService {
     this.assertValid(input, intent, brief);
     await this.assertSlugFree(input.slug);
     const now = new Date(this.clock());
-    const post = await this.withSlugConflictMapped(() =>
+    const post = await withSlugConflictMapped(() =>
       this.repo.insert({
         ...input,
         ...brief,
@@ -54,8 +50,13 @@ export class PostService {
     return post;
   }
 
-  async update(id: string, input: PostInput, intent: SaveIntent): Promise<Post> {
-    const existing = await this.getById(id);
+  /**
+   * Replaces the whole post, so `version` (the `updatedAt` the caller read) must
+   * still be current: a stale editor would undo whatever was saved since.
+   * Throws ConflictError otherwise.
+   */
+  async update(id: string, input: PostInput, intent: SaveIntent, version: Date): Promise<Post> {
+    const existing = await this.getVersion(id, version);
     // A published post stays published on save, so it must always meet publish rules.
     this.assertValid(input, existing.status === "published" ? "publish" : intent);
     if (input.slug !== existing.slug) await this.assertSlugFree(input.slug, id);
@@ -67,8 +68,8 @@ export class PostService {
         ? [...new Set([...existing.previousSlugs, existing.slug])].filter((s) => s !== input.slug)
         : existing.previousSlugs.filter((s) => s !== input.slug);
 
-    const updated = await this.withSlugConflictMapped(() =>
-      this.repo.update(id, {
+    const updated = await withSlugConflictMapped(() =>
+      this.repo.updateIfUnchanged(id, version, {
         ...input,
         previousSlugs,
         status: intent === "publish" ? "published" : existing.status,
@@ -76,7 +77,7 @@ export class PostService {
         updatedAt: now,
       }),
     );
-    if (!updated) throw postNotFound(id);
+    if (!updated) throw postChanged(id);
     logger.info("blog.post.updated", { postId: id, status: updated.status, slugChanged: input.slug !== existing.slug });
     return updated;
   }
@@ -106,9 +107,11 @@ export class PostService {
     throw new ConflictError("El artículo cambió mientras se guardaba la portada. Intenta de nuevo.", "coverImage");
   }
 
-  async unpublish(id: string): Promise<Post> {
-    const updated = await this.repo.update(id, { status: "draft", updatedAt: new Date(this.clock()) });
-    if (!updated) throw postNotFound(id);
+  /** Checks `version` like `update`, since the caller goes on editing the version returned here. */
+  async unpublish(id: string, version: Date): Promise<Post> {
+    await this.getVersion(id, version);
+    const updated = await this.repo.updateIfUnchanged(id, version, { status: "draft", updatedAt: new Date(this.clock()) });
+    if (!updated) throw postChanged(id);
     logger.info("blog.post.unpublished", { postId: id });
     return updated;
   }
@@ -173,6 +176,12 @@ export class PostService {
     return this.repo.listPublishedSlugs();
   }
 
+  private async getVersion(id: string, version: Date): Promise<Post> {
+    const post = await this.getById(id);
+    if (post.updatedAt.getTime() !== version.getTime()) throw postChanged(id);
+    return post;
+  }
+
   private assertValid(input: PostInput, intent: SaveIntent, brief: ImageBrief = NO_IMAGE_BRIEF): void {
     const errors = { ...validatePost(input, intent, this.imageBaseUrl), ...validateImageBrief(brief) };
     if (Object.keys(errors).length > 0) throw new ValidationError("Invalid post", errors);
@@ -180,17 +189,7 @@ export class PostService {
 
   private async assertSlugFree(slug: string, excludeId?: string): Promise<void> {
     if (await this.repo.isSlugTaken(slug, excludeId)) {
-      throw new ValidationError("Slug taken", { slug: SLUG_TAKEN_MESSAGE });
-    }
-  }
-
-  /** A concurrent save can still win the unique index; report it like a taken slug. */
-  private async withSlugConflictMapped<T>(op: () => Promise<T>): Promise<T> {
-    try {
-      return await op();
-    } catch (err) {
-      if (err instanceof ConflictError) throw new ValidationError("Slug taken", { slug: SLUG_TAKEN_MESSAGE });
-      throw err;
+      throw slugTaken();
     }
   }
 }

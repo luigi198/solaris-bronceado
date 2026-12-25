@@ -141,9 +141,10 @@ describe("attachCoverResponse", () => {
 
   it("keeps an admin edit saved during the upload", async () => {
     const { id, slug, description, seoTitle, contentMarkdown } = await createDraft();
+    const { updatedAt } = await posts.getById(id);
     storage.during = () => {
       clock.advance(1_000);
-      return posts.update(id, { title: "Título nuevo", slug, description, seoTitle, contentMarkdown, coverImage: null }, "draft");
+      return posts.update(id, { title: "Título nuevo", slug, description, seoTitle, contentMarkdown, coverImage: null }, "draft", updatedAt);
     };
     expect((await send(id, { image, alt: "Portada" })).status).toBe(200);
     expect(await posts.getById(id)).toMatchObject({ title: "Título nuevo", coverImage: { alt: "Portada" } });
@@ -152,9 +153,10 @@ describe("attachCoverResponse", () => {
   it("does not republish a post unpublished during the upload", async () => {
     const { id } = await createDraft();
     await send(id, { image, publish: "true" });
+    const { updatedAt } = await posts.getById(id);
     storage.during = () => {
       clock.advance(1_000);
-      return posts.unpublish(id);
+      return posts.unpublish(id, updatedAt);
     };
     const res = await send(id, { image });
     expect((await res.json()).post.status).toBe("draft");
@@ -163,9 +165,10 @@ describe("attachCoverResponse", () => {
 
   it("removes the upload when an edit made meanwhile blocks publishing", async () => {
     const { id, title, slug, seoTitle, contentMarkdown } = await createDraft();
+    const { updatedAt } = await posts.getById(id);
     storage.during = () => {
       clock.advance(1_000);
-      return posts.update(id, { title, slug, description: "corta", seoTitle, contentMarkdown, coverImage: null }, "draft");
+      return posts.update(id, { title, slug, description: "corta", seoTitle, contentMarkdown, coverImage: null }, "draft", updatedAt);
     };
     expect((await send(id, { image, publish: "true" })).status).toBe(422);
     expect(await posts.getById(id)).toMatchObject({ status: "draft", description: "corta", coverImage: null });

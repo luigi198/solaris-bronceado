@@ -55,9 +55,10 @@ export interface PublishedPage {
 export interface PostRepository {
   /** Throws ConflictError when the slug is already used. */
   insert(post: NewPost): Promise<Post>;
-  /** Returns null when no post has `id`. Throws ConflictError on slug clash. */
-  update(id: string, changes: Partial<NewPost>): Promise<Post | null>;
-  /** Like update, but only if the post was last updated at `updatedAt`. Null when it changed or is gone. */
+  /**
+   * Applies `changes` only if the post was last updated at `updatedAt`. Null
+   * when it changed or is gone. Throws ConflictError on slug clash.
+   */
   updateIfUnchanged(id: string, updatedAt: Date, changes: Partial<NewPost>): Promise<Post | null>;
   delete(id: string): Promise<boolean>;
   findById(id: string): Promise<Post | null>;

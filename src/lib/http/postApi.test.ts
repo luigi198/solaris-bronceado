@@ -140,8 +140,8 @@ describe("blog posts API", () => {
 
   it("keeps the image prompt when the post is edited in the admin", async () => {
     const { post } = await (await send(body({ imagePrompt: "Editorial photograph", imageAlt: "Piel hidratada" }))).json();
-    const { title, slug, description, seoTitle, contentMarkdown, coverImage } = await posts.getById(post.id);
-    await posts.update(post.id, { title: `${title} hoy`, slug, description, seoTitle, contentMarkdown, coverImage }, "draft");
+    const { title, slug, description, seoTitle, contentMarkdown, coverImage, updatedAt } = await posts.getById(post.id);
+    await posts.update(post.id, { title: `${title} hoy`, slug, description, seoTitle, contentMarkdown, coverImage }, "draft", updatedAt);
     expect(await posts.getById(post.id)).toMatchObject({ imagePrompt: "Editorial photograph", imageAlt: "Piel hidratada" });
   });
 

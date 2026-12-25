@@ -33,7 +33,7 @@ export default async function EditPostPage({ params }: { params: Promise<{ id: s
     <>
       <h1 className="text-2xl font-bold text-brand-navy mb-6">Editar artículo</h1>
       {/* key: fresh editor state per post; status changes are handled inside so unsaved edits survive */}
-      <PostEditor key={post.id} postId={post.id} initial={initial} initialStatus={post.status} />
+      <PostEditor key={post.id} initial={initial} post={{ id: post.id, status: post.status, version: post.updatedAt.toISOString() }} />
     </>
   );
 }

@@ -1,23 +1,22 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import type { PostStatus } from "@/lib/contracts/blog";
 import { ui } from "../../../_components/ui";
 import { deletePostAction, unpublishPostAction } from "../actions";
-import type { SaveState } from "../types";
+import type { SavedPostInfo, SaveState } from "../types";
 
 interface Props {
   postId: string;
-  isPublished: boolean;
+  saved: SavedPostInfo;
   /**
-   * Reports the new status to the editor instead of refreshing the route, so
+   * Reports the new status and version to the editor instead of refreshing the route, so
    * unsaved edits in the form are kept.
    */
-  onStatusChange: (status: PostStatus) => void;
+  onSaved: (saved: SavedPostInfo) => void;
 }
 
 /** Unpublish / delete. Deleting needs a second click instead of a blocking browser dialog. */
-export function DangerZone({ postId, isPublished, onStatusChange }: Props) {
+export function DangerZone({ postId, saved, onSaved }: Props) {
   const [pending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -29,7 +28,7 @@ export function DangerZone({ postId, isPublished, onStatusChange }: Props) {
       const result = await action();
       if (result.kind === "idle") return;
       setMessage(result.message);
-      if (result.kind === "saved") onStatusChange(result.status);
+      if (result.kind === "saved") onSaved({ status: result.status, version: result.version });
     });
   }
 
@@ -39,8 +38,8 @@ export function DangerZone({ postId, isPublished, onStatusChange }: Props) {
         Zona de riesgo
       </h2>
       <div className="flex flex-wrap items-center gap-2">
-        {isPublished && (
-          <button type="button" disabled={pending} className={ui.buttonSecondary} onClick={() => run(() => unpublishPostAction(postId))}>
+        {saved.status === "published" && (
+          <button type="button" disabled={pending} className={ui.buttonSecondary} onClick={() => run(() => unpublishPostAction(postId, saved.version))}>
             Despublicar (volver a borrador)
           </button>
         )}
