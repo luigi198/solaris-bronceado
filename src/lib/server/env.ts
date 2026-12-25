@@ -11,7 +11,7 @@ import { parsePasswordHash } from "@/lib/auth/password";
 
 const BASE32_SECRET = /^[A-Z2-7]{32,}$/;
 // 32 random bytes base64url-encoded is 43 characters.
-const MIN_AUTH_SECRET_LENGTH = 43;
+const MIN_SECRET_LENGTH = 43;
 
 const mongoSchema = z.object({
   MONGODB_URI: z.string().regex(/^mongodb(\+srv)?:\/\//),
@@ -22,7 +22,11 @@ const authSchema = z.object({
   ADMIN_USERNAME: z.string().min(3).max(64),
   ADMIN_PASSWORD_HASH: z.string().refine((v) => parsePasswordHash(v) !== null, "malformed scrypt hash"),
   ADMIN_TOTP_SECRET: z.string().regex(BASE32_SECRET),
-  AUTH_SECRET: z.string().min(MIN_AUTH_SECRET_LENGTH),
+  AUTH_SECRET: z.string().min(MIN_SECRET_LENGTH),
+});
+
+const blogApiSchema = z.object({
+  BLOG_API_TOKEN: z.string().min(MIN_SECRET_LENGTH),
 });
 
 const s3Schema = z.object({
@@ -36,6 +40,7 @@ const s3Schema = z.object({
 
 export type MongoEnv = z.infer<typeof mongoSchema>;
 export type AuthEnv = z.infer<typeof authSchema>;
+export type BlogApiEnv = z.infer<typeof blogApiSchema>;
 export type S3Env = z.infer<typeof s3Schema>;
 
 function loader<T>(name: string, schema: z.ZodType<T>): () => T {
@@ -54,4 +59,5 @@ function loader<T>(name: string, schema: z.ZodType<T>): () => T {
 
 export const getMongoEnv = loader("MongoDB", mongoSchema);
 export const getAuthEnv = loader("admin auth", authSchema);
+export const getBlogApiEnv = loader("blog API", blogApiSchema);
 export const getS3Env = loader("S3", s3Schema);

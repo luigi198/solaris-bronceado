@@ -2,6 +2,7 @@ import type { Db } from "mongodb";
 
 export const COLLECTIONS = {
   posts: "posts",
+  topics: "blog_topics",
   sessions: "auth_sessions",
   attempts: "auth_attempts",
   locks: "auth_locks",
@@ -19,6 +20,7 @@ export async function ensureIndexes(db: Db): Promise<void> {
       { key: { previousSlugs: 1 }, name: "previous_slugs" },
       { key: { status: 1, publishedAt: -1 }, name: "status_published_at" },
     ]),
+    db.collection(COLLECTIONS.topics).createIndexes([{ key: { number: 1 }, name: "number_unique", unique: true }]),
     db.collection(COLLECTIONS.sessions).createIndexes([
       { key: { tokenHash: 1 }, name: "token_hash_unique", unique: true },
       { key: { expiresAt: 1 }, name: "expires_ttl", expireAfterSeconds: 0 },

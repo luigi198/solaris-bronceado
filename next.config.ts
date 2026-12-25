@@ -38,8 +38,8 @@ const ADMIN_HEADERS = [
 /**
  * sharp loads libvips (a shared library) at runtime, which file tracing does
  * not follow, so Vercel functions crashed with "libvips-cpp.so: cannot open
- * shared object file". Only admin routes run image uploads (Server Actions
- * execute in the page's function). Vercel runs linux-x64 (glibc).
+ * shared object file". Only admin routes (Server Actions execute in the
+ * page's function) and the post API run image uploads. Vercel runs linux-x64 (glibc).
  */
 const SHARP_NATIVE_FILES = [
   "./node_modules/sharp/**/*",
@@ -51,6 +51,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   outputFileTracingIncludes: {
     "/admin/**": SHARP_NATIVE_FILES,
+    "/api/blog/posts/**": SHARP_NATIVE_FILES,
   },
   images: {
     remotePatterns: imageBase

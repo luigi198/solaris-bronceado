@@ -14,23 +14,12 @@ import { IMAGE_BASE_URL } from "@/lib/images/publicConfig";
 import { logger } from "@/lib/logger";
 import { getImageService, getPostService } from "@/lib/server/container";
 import { readDraftFolder } from "./lib/draftFolder.ts";
+import { describeTarget } from "./lib/target.ts";
 
 const EXIT_OK = 0;
 const EXIT_INVALID_INPUT = 1;
 const EXIT_OPERATIONAL = 2;
 const USAGE = "Uso: npm run blog:draft -- .blog-drafts/<slug>";
-
-/** Where the draft is going, without credentials: host and database only. */
-function describeTarget(): string {
-  const uri = process.env.MONGODB_URI ?? "";
-  let host = "desconocido";
-  try {
-    host = new URL(uri).hostname;
-  } catch {
-    // Malformed URIs are rejected by the env validation right after this.
-  }
-  return `${host} / ${process.env.MONGODB_DB ?? "solaris"}`;
-}
 
 function printValidation(err: ValidationError): void {
   console.error("El borrador no se subió. Corrige lo siguiente:");
