@@ -29,11 +29,19 @@ Turns the next planned topic into a **draft** post the user reviews in `/admin`.
    - If the user named a topic in their request, write that one, skip this request and leave `topicNumber` out in step 6.
    - If the season or event has passed, write the article so it works for the next one, without naming a year or saying "this week".
    - If the notes say to ask the owner something, leave that detail out of the article and put the question in the report. Never invent the answer.
-2. **Research.** Read `src/components/Services.tsx`, `FAQ.tsx`, `PreCare.tsx` and `src/lib/constants.ts` for what the salon actually offers. Then use WebSearch for the topic: prefer dermatology associations, health agencies and peer-reviewed sources over other salons' blogs. Note 2–4 sources worth citing.
+2. **Research.** Read `src/components/Services.tsx`, `FAQ.tsx`, `PreCare.tsx` and `src/lib/constants.ts` for what the salon actually offers. Then use WebSearch for the topic: prefer dermatology associations, health agencies and peer-reviewed sources over other salons' blogs. Open every page you may cite with WebFetch and note the exact passage that supports the claim: a search result or your own memory is not a source. Aim for 2–4 sources. If you can't open one, don't cite it.
 3. **Check for duplicates.** `https://www.solarisbronceado.com/blog/sitemap.xml` lists the published posts. If one already covers the topic, choose a clearly different angle and say so in the report.
 4. **Write the article** (fields and guidelines below).
 5. **Write the image prompt** from the finished article (rules below), plus an alt text of 3–150 characters that describes that scene. Send both in step 6, as `imagePrompt` and `imageAlt`, so they are saved with the draft.
-6. **Submit the draft.** Count every field against its limits first, with a script, because a rejected request ends the run. Build `post.json` with a script too (for example Node's `JSON.stringify`), so the Markdown is escaped correctly. Send it once, expecting a 201:
+6. **Submit the draft.** Check the finished text first, and fix what fails:
+   - **Sources:** every external link is the exact page you opened in step 2, never a homepage, and that page says what the sentence claims. Otherwise remove the claim and its link; don't keep the claim without its source.
+   - **Voice:** no *vos* forms in any Spanish field. Save each field's text to a file and list the suspects with the command below. Correct the *vos* forms among them (*agendá* → *agenda*, *podés* → *puedes*, *hidratate* → *hidrátate*) and leave the other words, such as *será* or *chocolate*:
+
+     ```bash
+     node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");console.log([...new Set(t.match(/(?<!\p{L})(?:[vs]os|\p{L}+(?:[áéí]s?|[aeiáéí]te|[aei]nos))(?!\p{L})/giu))].join(" "))' <file>
+     ```
+
+   Then count every field against its limits first, with a script, because a rejected request ends the run. Build `post.json` with a script too (for example Node's `JSON.stringify`), so the Markdown is escaped correctly. Send it once, expecting a 201:
 
    ```bash
    curl -sS -w '\n%{http_code}\n' -X POST https://www.solarisbronceado.com/api/blog/posts \
@@ -62,7 +70,7 @@ Turns the next planned topic into a **draft** post the user reviews in `/admin`.
 
 ## Writing guidelines
 
-**Language and voice:** Spanish written for Costa Rica. Use *tú*, be warm and close, and sound expert without being clinical. Use local references where natural (the Costa Rican sun, rainy season, beach trips, Mall San Pedro).
+**Language and voice:** Spanish written for Costa Rica. Use *tú*, never *vos*, even though *vos* is common in Costa Rica: "agenda tu sesión", not "agendá". Be warm and close, and sound expert without being clinical. Use local references where natural (the Costa Rican sun, rainy season, beach trips, Mall San Pedro).
 
 **Format.** The site renders Markdown with GFM and strips raw HTML, so never write HTML tags. Make the article rich with what Markdown offers:
 - `##` sections and `###` subsections, which become the table of contents and deep-link anchors. Don't use `#`: the title is the only H1.
@@ -76,7 +84,7 @@ Turns the next planned topic into a **draft** post the user reviews in `/admin`.
 - Aim for 1,000–1,600 words. Answer search intent in the opening paragraph, then go deeper.
 - Write so AI assistants can quote you; in GA4 they send the visitors most likely to message on WhatsApp. That means one-sentence definitions ("El bronceado en spray es…"), concrete numbers that are true for this salon, tables, and FAQ answers that make sense on their own.
 - Internal links use relative paths: `/#servicios`, `/#proceso`, `/#faq`, `/#contacto`, and `/blog/<slug>` for related posts that exist. Include 2–4.
-- External links go only to the authoritative sources you used, cited inline.
+- External links go only to the authoritative pages you opened in step 2, cited inline.
 - **No WhatsApp or phone links in the body.** They wouldn't be tracked in GA4. The post page already ends with a tracked contact CTA. Close with a short paragraph that invites the reader to book and points to `/#contacto`.
 
 **Advertising and health honesty.** This is a tanning business, so these rules are not optional:
