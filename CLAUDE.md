@@ -20,6 +20,7 @@ npm run lint      # Run ESLint
 npm test          # Vitest (uses an in-memory mongod; first run downloads it)
 npm run setup:admin  # Generate admin credential env vars (interactive)
 npm run blog:draft -- .blog-drafts/<slug>  # Upload an AI-prepared article + cover as a draft
+npm run blog:topics -- list  # Topic plan in MongoDB: list, next, show, add, use, release
 ```
 
 `npm run build` prerenders `/blog` from MongoDB, so it needs `MONGODB_URI`. Locally: `docker run -d --name solaris-mongo -p 127.0.0.1:27018:27017 mongo:8` and copy `.env.example` to `.env.local`.
@@ -66,7 +67,11 @@ Self-hosted blog: MongoDB for posts, S3 for images, a single admin whose credent
 - Uploads are sniffed by magic bytes and re-encoded with sharp; keys are server-generated.
 - Deleting a post deletes only images no other post references (`PostService.delete`). The app's IAM user must never get `s3:DeleteObjectVersion`: bucket versioning is what keeps deletes recoverable.
 
-**AI drafts:** the `blog-draft` skill (`.claude/skills/blog-draft/`) writes `.blog-drafts/<slug>/article.md` (gitignored), the user adds `cover.*`, and `scripts/blog-draft.ts` uploads it via the container's services — always as a draft, validated against publish rules before any upload. It reads credentials from `.env.blog-draft` and runs on plain Node through `scripts/lib/aliasHooks.ts` (resolves `@/` and extensionless imports).
+**AI drafts:** the `blog-draft` skill (`.claude/skills/blog-draft/`) runs unattended in the cloud: it takes the next topic from the blog API and submits the article as a draft, and must never publish or call the cover endpoint. The cloud environment adds the API token. For manual uploads, `scripts/blog-draft.ts` sends a local `.blog-drafts/<slug>/` folder (gitignored; `article.md` + `cover.*`) through the container's services, always as a draft, validated against publish rules before any upload. It reads credentials from `.env.blog-draft` and runs on plain Node through `scripts/lib/aliasHooks.ts` (resolves `@/` and extensionless imports).
+
+**Topic plan:** `blog_topics` in MongoDB holds what to write next; `used` is true once an article exists for the topic (draft or published), and `postSlug` names it. `TopicService` owns it, `scripts/blog-topics.ts` is its CLI, and it uses the `.env.blog-draft` database (production). `GET /api/blog/topics/next` returns the next unused topic (`{ topic }`, `null` when none is left) without marking it; it requires `Authorization: Bearer <BLOG_API_TOKEN>` and must never be public.
+
+**Post API:** `POST /api/blog/posts` (same token) saves a post as a draft and returns its `id`. JSON body: `title`, `description`, `contentMarkdown`, optional `slug`, `seoTitle`, `cover: { base64, alt }` (about 3 MB max, Vercel caps bodies at 4.5 MB) and `topicNumber`, which marks that topic as used. It shares `createDraft` (`src/lib/blog/draftCreation.ts`) with the CLI, so publish rules apply to everything but a missing cover. `POST /api/blog/posts/{id}/cover` (multipart: `image`, optional `alt`, defaulting to the title, and `publish=true`) sets the cover and can publish, so the token can put content live. It saves nothing if the post fails the publish rules. Whatever changes a public post must call `revalidateBlog()` (`src/lib/http/revalidateBlog.ts`).
 
 **Infra:** AWS resources (S3 bucket, upload-only IAM user) are Terraform in `infra/` — see `infra/README.md`. Always run `aws sts get-caller-identity --profile solaris` before plan/apply.
 
