@@ -48,7 +48,7 @@ describe("nextTopicResponse", () => {
       const res = await get(auth);
       expect(res.status).toBe(401);
       expect(res.headers.get("www-authenticate")).toBe("Bearer");
-      expect(await res.json()).toEqual({ error: "Unauthorized" });
+      expect(await res.json()).toEqual({ error: "No autorizado" });
     }
   });
 
@@ -62,7 +62,7 @@ describe("nextTopicResponse", () => {
     ];
     for (const res of responses) {
       expect(res.status).toBe(500);
-      expect(await res.json()).toEqual({ error: "Internal error" });
+      expect(await res.json()).toEqual({ error: "Error interno" });
     }
   });
 });

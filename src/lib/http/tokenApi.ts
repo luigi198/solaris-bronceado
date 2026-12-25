@@ -1,5 +1,5 @@
 import { safeEqual } from "@/lib/auth/digest";
-import { NotFoundError, ValidationError } from "@/lib/errors";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 
 /** Throws when the token is not configured, so endpoints fail closed. */
@@ -19,14 +19,18 @@ function isAuthorized(request: Request, token: string): boolean {
 function errorResponse(err: unknown, operation: string): Response {
   if (err instanceof ValidationError) {
     logger.warn("blog.api.invalid", { operation, fields: Object.keys(err.fieldErrors) });
-    return jsonResponse({ error: "Invalid data", fieldErrors: err.fieldErrors }, 422);
+    return jsonResponse({ error: "Datos inválidos", fieldErrors: err.fieldErrors }, 422);
   }
   if (err instanceof NotFoundError) {
     logger.warn("blog.api.not_found", { operation });
     return jsonResponse({ error: err.message }, 404);
   }
+  if (err instanceof ConflictError) {
+    logger.warn("blog.api.conflict", { operation, field: err.field });
+    return jsonResponse({ error: err.message }, 409);
+  }
   logger.error("blog.api.failed", { operation, err });
-  return jsonResponse({ error: "Internal error" }, 500);
+  return jsonResponse({ error: "Error interno" }, 500);
 }
 
 /** Runs `handler` only for requests carrying the API token, and maps its errors to safe responses. */
@@ -39,7 +43,7 @@ export async function withApiToken(
   try {
     if (!isAuthorized(request, getToken())) {
       logger.warn("blog.api.unauthorized", { operation });
-      return jsonResponse({ error: "Unauthorized" }, 401, { "WWW-Authenticate": "Bearer" });
+      return jsonResponse({ error: "No autorizado" }, 401, { "WWW-Authenticate": "Bearer" });
     }
     return await handler();
   } catch (err) {

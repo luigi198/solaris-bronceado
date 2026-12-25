@@ -26,7 +26,7 @@ export interface Topic {
 }
 
 export interface TopicRepository {
-  /** Throws ConflictError when a number is already used. */
+  /** All or nothing. Throws ConflictError when a number is already used. */
   insertMany(topics: readonly Topic[]): Promise<void>;
   /** Every topic, by number. */
   listAll(): Promise<Topic[]>;

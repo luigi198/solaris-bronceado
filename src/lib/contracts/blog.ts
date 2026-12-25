@@ -57,6 +57,8 @@ export interface PostRepository {
   insert(post: NewPost): Promise<Post>;
   /** Returns null when no post has `id`. Throws ConflictError on slug clash. */
   update(id: string, changes: Partial<NewPost>): Promise<Post | null>;
+  /** Like update, but only if the post was last updated at `updatedAt`. Null when it changed or is gone. */
+  updateIfUnchanged(id: string, updatedAt: Date, changes: Partial<NewPost>): Promise<Post | null>;
   delete(id: string): Promise<boolean>;
   findById(id: string): Promise<Post | null>;
   findBySlug(slug: string): Promise<Post | null>;

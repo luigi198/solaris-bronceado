@@ -43,7 +43,7 @@ Turns the next planned topic into a **draft** post the user reviews in `/admin`.
    Check that the response's `post.status` is `draft`. The API marks the topic as used by itself.
 7. **Report.**
    - **Success:** the post's `id` and `adminUrl`, the topic number, target keyword, word count, any claims to double-check and open questions for the owner. Add the image prompt in one code block, the alt text and the image checklist (both are also saved with the draft), and remind the user that the post needs a cover before it can be published in `/admin`.
-   - **Failure:** the step, endpoint, status and response body, and whether a draft was created (after a POST timeout, say it is unknown and to check `/admin`). If the article was already written, include it in full so the work isn't lost.
+   - **Failure:** the step, endpoint, status and response body, and whether a draft was created (after a POST timeout, say it is unknown and to check `/admin`; if no draft is there, topic N may still be marked as used and need releasing with `npm run blog:topics -- release N` on the owner's computer). If the article was already written, include it in full so the work isn't lost.
 
 ## Post fields
 

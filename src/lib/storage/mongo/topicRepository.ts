@@ -1,4 +1,4 @@
-import type { Db } from "mongodb";
+import { ObjectId, type Db } from "mongodb";
 import type { Topic, TopicRepository } from "@/lib/contracts/topics";
 import { ConflictError } from "@/lib/errors";
 import { COLLECTIONS, isDuplicateKeyError } from "./collections";
@@ -13,9 +13,12 @@ export class MongoTopicRepository implements TopicRepository {
   }
 
   async insertMany(topics: readonly Topic[]): Promise<void> {
+    const docs = topics.map((t) => ({ ...t, _id: new ObjectId() }));
     try {
-      await this.topics.insertMany(topics.map((t) => ({ ...t })));
+      await this.topics.insertMany(docs);
     } catch (err) {
+      // The driver keeps what it inserted before the failure; a batch is all or nothing.
+      await this.topics.deleteMany({ _id: { $in: docs.map((d) => d._id) } });
       if (isDuplicateKeyError(err)) throw new ConflictError("Topic number already in use", "number");
       throw err;
     }

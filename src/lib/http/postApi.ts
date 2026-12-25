@@ -5,6 +5,7 @@ import type { TopicService } from "@/lib/blog/topicService";
 import type { PostStatus } from "@/lib/contracts/blog";
 import { ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
+import { parseRequestBody, withRequestFieldNames } from "./fieldErrors";
 import { toDraftView, toPostView } from "./postView";
 import { jsonResponse, withApiToken, type GetToken } from "./tokenApi";
 
@@ -35,14 +36,12 @@ const bodySchema = z.strictObject({
 
 const LISTABLE_STATUS: PostStatus = "draft";
 
-type PostBody = z.infer<typeof bodySchema>;
-
-function parseBody(raw: unknown): PostBody {
-  const result = bodySchema.safeParse(raw);
-  if (result.success) return result.data;
-  const errors = result.error.issues.map((issue) => [issue.path.join(".") || "body", issue.message]);
-  throw new ValidationError("Invalid body", Object.fromEntries(errors));
-}
+/** Domain field → request field. */
+const FIELD_NAMES: ReadonlyMap<string, string> = new Map([
+  ["number", "topicNumber"],
+  ["file", "cover"],
+  ["coverAlt", "cover.alt"],
+]);
 
 /** Lists drafts, the only status supported, so asking for another is an error rather than a surprise. */
 export function listPostsResponse(request: Request, deps: PostListDeps): Promise<Response> {
@@ -63,14 +62,14 @@ export function createPostResponse(request: Request, deps: PostApiDeps): Promise
     try {
       raw = await request.json();
     } catch {
-      return jsonResponse({ error: "Body must be valid JSON" }, 400);
+      return jsonResponse({ error: "El cuerpo debe ser JSON válido" }, 400);
     }
-    const { cover, topicNumber, ...content } = parseBody(raw);
+    const { cover, topicNumber, ...content } = parseRequestBody(bodySchema, raw);
     const draft = { ...content, cover: cover ? { bytes: Buffer.from(cover.base64, "base64"), alt: cover.alt } : null };
     const draftDeps = await deps.getDraftDeps();
-    const post = topicNumber
-      ? await createDraftForTopic(draft, topicNumber, draftDeps)
-      : await createDraft(draft, draftDeps);
+    const post = await withRequestFieldNames(FIELD_NAMES, () =>
+      topicNumber ? createDraftForTopic(draft, topicNumber, draftDeps) : createDraft(draft, draftDeps),
+    );
     logger.info("blog.posts.api_created", { postId: post.id, topicNumber: topicNumber ?? null, hasCover: cover != null });
     return jsonResponse({ post: toPostView(post) }, 201);
   });

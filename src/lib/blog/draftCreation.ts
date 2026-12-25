@@ -69,16 +69,22 @@ function assertPublishReady(
   }
   const { min, max } = POST_RULES.imageAlt;
   if (coverAlt !== undefined && (coverAlt.length < min || coverAlt.length > max)) {
-    errors.coverAlt = `coverAlt debe tener entre ${min} y ${max} caracteres.`;
+    errors.coverAlt = `El texto alternativo debe tener entre ${min} y ${max} caracteres.`;
   }
   if (Object.keys(errors).length > 0) throw new ValidationError("Article not publish-ready", errors);
 }
 
-export async function createDraft(draft: DraftContent, deps: DraftDeps): Promise<Post> {
+/** Normalizes and checks the article; throws ValidationError before anything is stored. */
+function prepareDraft(draft: DraftContent, imageBaseUrl: string | null) {
   const input = toInput(draft);
   const brief = toBrief(draft);
   const alt = draft.cover?.alt.trim();
-  assertPublishReady(input, brief, alt, deps.imageBaseUrl);
+  assertPublishReady(input, brief, alt, imageBaseUrl);
+  return { input, brief, alt };
+}
+
+export async function createDraft(draft: DraftContent, deps: DraftDeps): Promise<Post> {
+  const { input, brief, alt } = prepareDraft(draft, deps.imageBaseUrl);
   if (!draft.cover || alt === undefined) return deps.posts.create(input, "draft", brief);
 
   return withUploadedCover(deps.images, { bytes: draft.cover.bytes, alt }, (coverImage) =>
@@ -95,7 +101,8 @@ export async function createDraftForTopic(
   topicNumber: number,
   deps: DraftDeps & { topics: Pick<TopicService, "markUsed" | "release"> },
 ): Promise<Post> {
-  await deps.topics.markUsed(topicNumber, toInput(draft).slug);
+  const { input } = prepareDraft(draft, deps.imageBaseUrl);
+  await deps.topics.markUsed(topicNumber, input.slug);
   try {
     return await createDraft(draft, deps);
   } catch (err) {

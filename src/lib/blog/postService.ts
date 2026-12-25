@@ -1,5 +1,5 @@
 import type { Clock } from "@/lib/contracts/auth";
-import type { DraftSummary, ImageBrief, Post, PostRepository, PostSummary } from "@/lib/contracts/blog";
+import type { DraftSummary, ImageBrief, Post, PostImage, PostRepository, PostSummary } from "@/lib/contracts/blog";
 import type { ImageRemover } from "@/lib/contracts/images";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
@@ -19,7 +19,13 @@ export interface PublishedListing {
 }
 
 const NO_IMAGE_BRIEF: ImageBrief = { imagePrompt: null, imageAlt: null };
+/** Tries to save a cover while someone else keeps editing the same post. */
+const MAX_COVER_ATTEMPTS = 3;
 const SLUG_TAKEN_MESSAGE = "Ya existe un artículo con este slug.";
+
+function postNotFound(id: string): NotFoundError {
+  return new NotFoundError(`No existe el artículo ${id}.`);
+}
 
 export class PostService {
   constructor(
@@ -70,14 +76,39 @@ export class PostService {
         updatedAt: now,
       }),
     );
-    if (!updated) throw new NotFoundError(`Post ${id} not found`);
+    if (!updated) throw postNotFound(id);
     logger.info("blog.post.updated", { postId: id, status: updated.status, slugChanged: input.slug !== existing.slug });
     return updated;
   }
 
+  /** Throws unless the post could be saved with this cover: publish rules apply if it is, or would be, public. */
+  assertCoverAllowed(post: Post, coverImage: PostImage, publish: boolean): void {
+    this.assertValid({ ...post, coverImage }, publish || post.status === "published" ? "publish" : "draft");
+  }
+
+  /**
+   * Changes only the cover (and, with `publish`, the status), so edits made
+   * while the image was uploading survive. Each attempt checks and writes the
+   * same version of the post.
+   */
+  async setCover(id: string, coverImage: PostImage, publish: boolean): Promise<Post> {
+    for (let attempt = 0; attempt < MAX_COVER_ATTEMPTS; attempt++) {
+      const post = await this.getById(id);
+      this.assertCoverAllowed(post, coverImage, publish);
+      const now = new Date(this.clock());
+      const publication = publish ? { status: "published" as const, publishedAt: post.publishedAt ?? now } : {};
+      const updated = await this.repo.updateIfUnchanged(id, post.updatedAt, { coverImage, updatedAt: now, ...publication });
+      if (updated) {
+        logger.info("blog.post.cover_set", { postId: id, status: updated.status });
+        return updated;
+      }
+    }
+    throw new ConflictError("El artículo cambió mientras se guardaba la portada. Intenta de nuevo.", "coverImage");
+  }
+
   async unpublish(id: string): Promise<Post> {
     const updated = await this.repo.update(id, { status: "draft", updatedAt: new Date(this.clock()) });
-    if (!updated) throw new NotFoundError(`Post ${id} not found`);
+    if (!updated) throw postNotFound(id);
     logger.info("blog.post.unpublished", { postId: id });
     return updated;
   }
@@ -89,7 +120,7 @@ export class PostService {
    */
   async delete(id: string): Promise<void> {
     const post = await this.getById(id);
-    if (!(await this.repo.delete(id))) throw new NotFoundError(`Post ${id} not found`);
+    if (!(await this.repo.delete(id))) throw postNotFound(id);
     logger.info("blog.post.deleted", { postId: id });
 
     const candidates = postImageUrls(post, this.imageBaseUrl);
@@ -106,7 +137,7 @@ export class PostService {
 
   async getById(id: string): Promise<Post> {
     const post = await this.repo.findById(id);
-    if (!post) throw new NotFoundError(`Post ${id} not found`);
+    if (!post) throw postNotFound(id);
     return post;
   }
 

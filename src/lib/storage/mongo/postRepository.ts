@@ -71,11 +71,19 @@ export class MongoPostRepository implements PostRepository {
     }
   }
 
-  async update(id: string, changes: Partial<NewPost>): Promise<Post | null> {
+  update(id: string, changes: Partial<NewPost>): Promise<Post | null> {
+    return this.updateWhere(id, {}, changes);
+  }
+
+  updateIfUnchanged(id: string, updatedAt: Date, changes: Partial<NewPost>): Promise<Post | null> {
+    return this.updateWhere(id, { updatedAt }, changes);
+  }
+
+  private async updateWhere(id: string, condition: Filter<PostDoc>, changes: Partial<NewPost>): Promise<Post | null> {
     const _id = parseId(id);
     if (!_id) return null;
     try {
-      const doc = await this.posts.findOneAndUpdate({ _id }, { $set: changes }, { returnDocument: "after" });
+      const doc = await this.posts.findOneAndUpdate({ ...condition, _id }, { $set: changes }, { returnDocument: "after" });
       return doc ? toPost(doc) : null;
     } catch (err) {
       if (isDuplicateKeyError(err)) throw slugConflict();

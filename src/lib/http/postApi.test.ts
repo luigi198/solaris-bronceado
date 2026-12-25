@@ -80,6 +80,19 @@ describe("blog posts API", () => {
     expect(await posts.listForAdmin()).toHaveLength(1);
   });
 
+  it("writes a topic once when two requests arrive together", async () => {
+    const both = await Promise.all(["uno", "dos"].map((slug) => send(body({ slug, topicNumber: 8 }))));
+    expect(both.map((r) => r.status).sort()).toEqual([201, 422]);
+    expect(await posts.listForAdmin()).toHaveLength(1);
+  });
+
+  it("never claims the topic for an invalid article", async () => {
+    clock.advance(1_000);
+    expect((await send(body({ description: "corta", topicNumber: 8 }))).status).toBe(422);
+    const { used, createdAt, updatedAt } = await topics.get(8);
+    expect({ used, updatedAt }).toEqual({ used: false, updatedAt: createdAt });
+  });
+
   it("keeps the topic free when the post cannot be created", async () => {
     await send(body());
     const res = await send(body({ topicNumber: 8 }));
@@ -96,7 +109,9 @@ describe("blog posts API", () => {
   it("reports every invalid field and creates nothing", async () => {
     const seo = await send(body({ description: "corta", contentMarkdown: "x", cover: { base64: await pngBase64(), alt: "" } }));
     expect(seo.status).toBe(422);
-    expect(Object.keys((await seo.json()).fieldErrors).sort()).toEqual(["contentMarkdown", "coverAlt", "description"]);
+    expect(Object.keys((await seo.json()).fieldErrors).sort()).toEqual(["contentMarkdown", "cover.alt", "description"]);
+    const badAlt = await send(body({ cover: { base64: await pngBase64(), alt: "x" } }));
+    expect((await badAlt.json()).fieldErrors).toEqual({ "cover.alt": "El texto alternativo debe tener entre 3 y 150 caracteres." });
     const shape = await send(body({ title: 5, status: "published" }));
     expect(shape.status).toBe(422);
     const notImage = await send(body({ cover: { base64: Buffer.from("hola").toString("base64"), alt: "Piel" } }));
@@ -169,6 +184,28 @@ describe("blog posts API", () => {
       expect((await list("?status=published")).status).toBe(422);
       expect((await list("?status=draft", "Bearer wrong")).status).toBe(401);
     });
+  });
+
+  it("names the request's own fields in Spanish errors", async () => {
+    const shape = await (await send(body({ title: 5, description: undefined, status: "published", cover: { alt: "Piel", url: "x" } }))).json();
+    expect(shape).toEqual({
+      error: "Datos inválidos",
+      fieldErrors: {
+        title: expect.stringMatching(/se esperaba/),
+        description: "Este campo es obligatorio.",
+        status: "Campo desconocido.",
+        "cover.base64": "Este campo es obligatorio.",
+        "cover.url": "Campo desconocido.",
+      },
+    });
+    expect((await (await send([])).json()).fieldErrors).toEqual({ body: expect.stringMatching(/se esperaba/) });
+
+    const notImage = await send(body({ cover: { base64: Buffer.from("hola").toString("base64"), alt: "Piel" } }));
+    expect((await notImage.json()).fieldErrors).toEqual({ cover: expect.stringMatching(/Formato no permitido/) });
+
+    await topics.markUsed(8, "otro-articulo");
+    const usedTopic = await send(body({ topicNumber: 8 }));
+    expect((await usedTopic.json()).fieldErrors).toEqual({ topicNumber: expect.stringMatching(/ya se usó/) });
   });
 
   it("rejects malformed JSON and bad tokens", async () => {

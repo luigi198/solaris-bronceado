@@ -9,6 +9,16 @@ import { attachCoverResponse } from "./coverApi";
 
 type FormFields = Record<string, string | Blob>;
 
+/** Runs `during` while the cover is being stored, like someone using the admin mid-upload. */
+class BusyStorage extends MemoryStorage {
+  during: () => Promise<unknown> = async () => undefined;
+
+  override async put(key: string, body: Buffer, contentType: string): Promise<string> {
+    await this.during();
+    return super.put(key, body, contentType);
+  }
+}
+
 const getDb = setupTestDb();
 const TOKEN = "t".repeat(43);
 const IMAGE_BASE = "https://img.example.com";
@@ -16,7 +26,9 @@ const UNKNOWN_ID = "0".repeat(24);
 const TITLE = "Cómo preparar tu piel para la playa";
 
 describe("attachCoverResponse", () => {
-  let storage: MemoryStorage;
+  let storage: BusyStorage;
+  let clock: ReturnType<typeof fakeClock>;
+  let imageBaseUrl: string | null;
   let posts: PostService;
   let image: Blob;
   let revalidations: number;
@@ -36,7 +48,7 @@ describe("attachCoverResponse", () => {
   const sendBody = (id: string, body: FormData | string, authorization = `Bearer ${TOKEN}`) =>
     attachCoverResponse(new Request("https://example.com/", { method: "POST", headers: { authorization }, body }), id, {
       getToken: () => TOKEN,
-      getCoverDeps: async () => ({ posts, images: new ImageService(storage, IMAGE_BASE), imageBaseUrl: IMAGE_BASE }),
+      getCoverDeps: async () => ({ posts, images: new ImageService(storage, IMAGE_BASE), imageBaseUrl }),
       revalidateBlog: () => {
         revalidations += 1;
       },
@@ -44,8 +56,10 @@ describe("attachCoverResponse", () => {
 
   beforeEach(async () => {
     revalidations = 0;
-    storage = new MemoryStorage(IMAGE_BASE);
-    posts = new PostService(new MongoPostRepository(getDb()), fakeClock().now, IMAGE_BASE, new ImageService(storage, IMAGE_BASE));
+    storage = new BusyStorage(IMAGE_BASE);
+    clock = fakeClock();
+    imageBaseUrl = IMAGE_BASE;
+    posts = new PostService(new MongoPostRepository(getDb()), clock.now, IMAGE_BASE, new ImageService(storage, IMAGE_BASE));
     const png = await sharp({ create: { width: 160, height: 90, channels: 3, background: "#f5a520" } }).png().toBuffer();
     image = new Blob([new Uint8Array(png)], { type: "image/png" });
   });
@@ -105,6 +119,79 @@ describe("attachCoverResponse", () => {
     for (const fields of invalid) expect((await send(id, fields)).status).toBe(422);
     expect((await sendBody(id, "{}")).status).toBe(400);
     expect((await posts.getById(id)).coverImage).toBeNull();
+    expect(storage.objects.size).toBe(0);
+  });
+
+  it("rejects unknown fields instead of silently leaving a draft", async () => {
+    const { id } = await createDraft();
+    const res = await send(id, { image, Publish: "true", published: "true" });
+    expect(res.status).toBe(422);
+    expect((await res.json()).fieldErrors).toEqual({ Publish: "Campo desconocido.", published: "Campo desconocido." });
+    expect(await posts.getById(id)).toMatchObject({ status: "draft", coverImage: null });
+    expect(storage.objects.size).toBe(0);
+  });
+
+  it("names the request's own fields in errors", async () => {
+    const { id } = await createDraft();
+    const fieldErrors = async (fields: FormFields) => (await (await send(id, fields)).json()).fieldErrors;
+    expect(await fieldErrors({ image: new Blob(["hola"]) })).toEqual({ image: expect.stringMatching(/Formato no permitido/) });
+    expect(await fieldErrors({ image, alt: "x" })).toEqual({ alt: expect.any(String) });
+    expect(await (await send(UNKNOWN_ID, { image })).json()).toEqual({ error: `No existe el artículo ${UNKNOWN_ID}.` });
+  });
+
+  it("keeps an admin edit saved during the upload", async () => {
+    const { id, slug, description, seoTitle, contentMarkdown } = await createDraft();
+    storage.during = () => {
+      clock.advance(1_000);
+      return posts.update(id, { title: "Título nuevo", slug, description, seoTitle, contentMarkdown, coverImage: null }, "draft");
+    };
+    expect((await send(id, { image, alt: "Portada" })).status).toBe(200);
+    expect(await posts.getById(id)).toMatchObject({ title: "Título nuevo", coverImage: { alt: "Portada" } });
+  });
+
+  it("does not republish a post unpublished during the upload", async () => {
+    const { id } = await createDraft();
+    await send(id, { image, publish: "true" });
+    storage.during = () => {
+      clock.advance(1_000);
+      return posts.unpublish(id);
+    };
+    const res = await send(id, { image });
+    expect((await res.json()).post.status).toBe("draft");
+    expect(await posts.findPublished("piel-lista")).toEqual({ kind: "missing" });
+  });
+
+  it("removes the upload when an edit made meanwhile blocks publishing", async () => {
+    const { id, title, slug, seoTitle, contentMarkdown } = await createDraft();
+    storage.during = () => {
+      clock.advance(1_000);
+      return posts.update(id, { title, slug, description: "corta", seoTitle, contentMarkdown, coverImage: null }, "draft");
+    };
+    expect((await send(id, { image, publish: "true" })).status).toBe(422);
+    expect(await posts.getById(id)).toMatchObject({ status: "draft", description: "corta", coverImage: null });
+    expect(storage.objects.size).toBe(0);
+  });
+
+  it("rejects repeated fields and a field called __proto__", async () => {
+    const { id } = await createDraft();
+    const form = new FormData();
+    form.append("image", image);
+    form.append("publish", "true");
+    form.append("publish", "false");
+    form.append("__proto__", "x");
+    const res = await sendBody(id, form);
+    expect(res.status).toBe(422);
+    expect(Object.entries((await res.json()).fieldErrors)).toEqual([
+      ["publish", "Envía este campo una sola vez."],
+      ["__proto__", "Campo desconocido."],
+    ]);
+    expect(await posts.getById(id)).toMatchObject({ status: "draft", coverImage: null });
+  });
+
+  it("answers 500, not a field error, when the image URL is not configured", async () => {
+    const { id } = await createDraft();
+    imageBaseUrl = null;
+    expect((await send(id, { image })).status).toBe(500);
     expect(storage.objects.size).toBe(0);
   });
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { fakeClock, setupTestDb } from "../../../test/mongo";
-import { NotFoundError, ValidationError } from "@/lib/errors";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { MongoTopicRepository } from "@/lib/storage/mongo/topicRepository";
 import { TopicService } from "./topicService";
 
@@ -50,6 +50,15 @@ describe("TopicService", () => {
     await expect(service.add([topic(2), topic(1)])).rejects.toThrow(ValidationError);
     await expect(service.add([topic(3), topic(3)])).rejects.toThrow(ValidationError);
     expect((await service.list()).map((t) => t.number)).toEqual([1]);
+  });
+
+  it("stores nothing from a batch that loses a race for a number", async () => {
+    const repo = new MongoTopicRepository(getDb());
+    await service.add([topic(2)]);
+    const stored = await service.get(2);
+    const batch = [10, 2, 11].map((number) => ({ ...stored, number }));
+    await expect(repo.insertMany(batch)).rejects.toThrow(ConflictError);
+    expect((await service.list()).map((t) => t.number)).toEqual([2]);
   });
 
   it("skips used topics when picking the next one", async () => {
