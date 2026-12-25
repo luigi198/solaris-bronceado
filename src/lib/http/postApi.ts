@@ -1,10 +1,18 @@
 import { z } from "zod";
 import { createDraft, createDraftForTopic, type DraftDeps } from "@/lib/blog/draftCreation";
+import type { PostService } from "@/lib/blog/postService";
 import type { TopicService } from "@/lib/blog/topicService";
+import type { PostStatus } from "@/lib/contracts/blog";
 import { ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
-import { toPostView } from "./postView";
+import { toDraftView, toPostView } from "./postView";
 import { jsonResponse, withApiToken, type GetToken } from "./tokenApi";
+
+interface PostListDeps {
+  getToken: GetToken;
+  /** Resolved only after authorization and parsing. */
+  getPosts: () => Promise<Pick<PostService, "listDrafts">>;
+}
 
 interface PostApiDeps {
   getToken: GetToken;
@@ -19,9 +27,13 @@ const bodySchema = z.strictObject({
   contentMarkdown: z.string(),
   slug: z.string().nullish(),
   seoTitle: z.string().nullish(),
+  imagePrompt: z.string().nullish(),
+  imageAlt: z.string().nullish(),
   cover: z.strictObject({ base64: z.base64(), alt: z.string() }).nullish(),
   topicNumber: z.int().positive().nullish(),
 });
+
+const LISTABLE_STATUS: PostStatus = "draft";
 
 type PostBody = z.infer<typeof bodySchema>;
 
@@ -30,6 +42,18 @@ function parseBody(raw: unknown): PostBody {
   if (result.success) return result.data;
   const errors = result.error.issues.map((issue) => [issue.path.join(".") || "body", issue.message]);
   throw new ValidationError("Invalid body", Object.fromEntries(errors));
+}
+
+/** Lists drafts, the only status supported, so asking for another is an error rather than a surprise. */
+export function listPostsResponse(request: Request, deps: PostListDeps): Promise<Response> {
+  return withApiToken(request, "posts.list", deps.getToken, async () => {
+    if (new URL(request.url).searchParams.get("status") !== LISTABLE_STATUS) {
+      throw new ValidationError("Unsupported status", { status: `Usa ?status=${LISTABLE_STATUS}.` });
+    }
+    const drafts = await (await deps.getPosts()).listDrafts();
+    logger.info("blog.posts.api_listed", { count: drafts.length });
+    return jsonResponse({ posts: drafts.map(toDraftView) });
+  });
 }
 
 /** Always creates a draft; publishing is a separate step (/admin or the cover endpoint). */

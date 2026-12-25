@@ -1,4 +1,4 @@
-import type { PostImage } from "@/lib/contracts/blog";
+import type { ImageBrief, PostImage } from "@/lib/contracts/blog";
 import type { FieldErrors } from "@/lib/errors";
 import { POST_RULES } from "./rules";
 import { isValidSlug, SLUG_MAX_LENGTH } from "./slug";
@@ -32,6 +32,15 @@ function checkCover(errors: Errors, cover: PostImage | null, imageBaseUrl: strin
   }
   const { min, max } = POST_RULES.imageAlt;
   checkLength(errors, "coverAlt", cover.alt, min, max, "El texto alternativo");
+}
+
+/** Both fields are optional; when present they must be usable. */
+export function validateImageBrief({ imagePrompt, imageAlt }: ImageBrief): FieldErrors {
+  const errors: Errors = {};
+  const { imagePrompt: prompt, imageAlt: alt } = POST_RULES;
+  if (imagePrompt !== null) checkLength(errors, "imagePrompt", imagePrompt, prompt.min, prompt.max, "El prompt de la imagen");
+  if (imageAlt !== null) checkLength(errors, "imageAlt", imageAlt, alt.min, alt.max, "El texto alternativo de la imagen");
+  return errors;
 }
 
 /**

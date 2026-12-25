@@ -12,7 +12,7 @@ export interface CoverDeps {
 
 export interface CoverRequest {
   bytes: Buffer;
-  /** Defaults to the post's title. */
+  /** Defaults to the alt saved with the draft, then to the post's title. */
   alt: string | null;
   publish: boolean;
 }
@@ -33,7 +33,7 @@ function assertSavable(input: PostInput, alt: string, intent: SaveIntent, imageB
 export async function attachCover(id: string, request: CoverRequest, deps: CoverDeps): Promise<Post> {
   const post = await deps.posts.getById(id);
   const input = toInput(post);
-  const alt = request.alt?.trim() || post.title;
+  const alt = request.alt?.trim() || post.imageAlt || post.title;
   const intent: SaveIntent = request.publish || post.status === "published" ? "publish" : "draft";
   assertSavable(input, alt, intent, deps.imageBaseUrl);
   return withUploadedCover(deps.images, { bytes: request.bytes, alt }, (coverImage) =>

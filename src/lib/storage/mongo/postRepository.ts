@@ -1,5 +1,7 @@
 import { ObjectId, type Db, type Filter, type WithId } from "mongodb";
 import type {
+  DraftSummary,
+  ImageBrief,
   NewPost,
   Post,
   PostRepository,
@@ -9,7 +11,8 @@ import type {
 import { ConflictError } from "@/lib/errors";
 import { COLLECTIONS, isDuplicateKeyError } from "./collections";
 
-type PostDoc = NewPost;
+/** Posts saved before the image brief existed lack its fields. */
+type PostDoc = Omit<NewPost, keyof ImageBrief> & Partial<ImageBrief>;
 
 const SUMMARY_PROJECTION = {
   slug: 1,
@@ -21,10 +24,12 @@ const SUMMARY_PROJECTION = {
   updatedAt: 1,
 } as const;
 
+const DRAFT_PROJECTION = { title: 1, imagePrompt: 1, imageAlt: 1, createdAt: 1 } as const;
+
 const PUBLISHED: Filter<PostDoc> = { status: "published" };
 
-function toPost({ _id, ...rest }: WithId<PostDoc>): Post {
-  return { id: _id.toHexString(), ...rest };
+function toPost({ _id, imagePrompt = null, imageAlt = null, ...rest }: WithId<PostDoc>): Post {
+  return { id: _id.toHexString(), imagePrompt, imageAlt, ...rest };
 }
 
 function toSummary(doc: WithId<Pick<PostDoc, keyof typeof SUMMARY_PROJECTION>>): PostSummary {
@@ -112,6 +117,20 @@ export class MongoPostRepository implements PostRepository {
   async listAll(): Promise<PostSummary[]> {
     const docs = await this.posts.find({}, { projection: SUMMARY_PROJECTION }).sort({ updatedAt: -1 }).toArray();
     return docs.map(toSummary);
+  }
+
+  async listDrafts(): Promise<DraftSummary[]> {
+    const docs = await this.posts
+      .find({ status: "draft" }, { projection: DRAFT_PROJECTION })
+      .sort({ createdAt: -1, _id: -1 })
+      .toArray();
+    return docs.map(({ _id, title, imagePrompt = null, imageAlt = null, createdAt }) => ({
+      id: _id.toHexString(),
+      title,
+      imagePrompt,
+      imageAlt,
+      createdAt,
+    }));
   }
 
   async listPublished(offset: number, limit: number): Promise<PublishedPage> {

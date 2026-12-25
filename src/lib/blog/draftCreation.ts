@@ -1,11 +1,11 @@
-import type { Post } from "@/lib/contracts/blog";
+import type { ImageBrief, Post } from "@/lib/contracts/blog";
 import { ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { withUploadedCover, type CoverImages } from "./coverUpload";
 import { POST_RULES } from "./rules";
 import { slugify } from "./slug";
 import type { TopicService } from "./topicService";
-import { validatePost, type PostInput, type SaveIntent } from "./validation";
+import { validateImageBrief, validatePost, type PostInput, type SaveIntent } from "./validation";
 
 /** An article written outside the admin UI, to be saved for human review. */
 export interface DraftContent {
@@ -15,13 +15,16 @@ export interface DraftContent {
   description: string;
   seoTitle?: string | null;
   contentMarkdown: string;
+  /** For whoever makes the cover later. */
+  imagePrompt?: string | null;
+  imageAlt?: string | null;
   /** Can be added later in /admin; publishing requires it. */
   cover?: { bytes: Buffer; alt: string } | null;
 }
 
 /** The parts of PostService this use case needs. */
 export interface DraftPosts {
-  create(input: PostInput, intent: SaveIntent): Promise<Post>;
+  create(input: PostInput, intent: SaveIntent, brief: ImageBrief): Promise<Post>;
 }
 
 export interface DraftDeps {
@@ -45,13 +48,22 @@ function toInput(draft: DraftContent): PostInput {
   };
 }
 
+function toBrief(draft: DraftContent): ImageBrief {
+  return { imagePrompt: draft.imagePrompt?.trim() || null, imageAlt: draft.imageAlt?.trim() || null };
+}
+
 /**
  * Generated drafts must already meet the publish rules (cover aside), so review
  * is about content, not fixing SEO fields. Checked before uploading so a bad
  * article never leaves an orphan image in the bucket.
  */
-function assertPublishReady(input: PostInput, coverAlt: string | undefined, imageBaseUrl: string | null): void {
-  const errors: Record<string, string> = {};
+function assertPublishReady(
+  input: PostInput,
+  brief: ImageBrief,
+  coverAlt: string | undefined,
+  imageBaseUrl: string | null,
+): void {
+  const errors: Record<string, string> = { ...validateImageBrief(brief) };
   for (const [field, message] of Object.entries(validatePost(input, "publish", imageBaseUrl))) {
     if (!COVER_PENDING_FIELDS.has(field)) errors[field] = message;
   }
@@ -64,12 +76,13 @@ function assertPublishReady(input: PostInput, coverAlt: string | undefined, imag
 
 export async function createDraft(draft: DraftContent, deps: DraftDeps): Promise<Post> {
   const input = toInput(draft);
+  const brief = toBrief(draft);
   const alt = draft.cover?.alt.trim();
-  assertPublishReady(input, alt, deps.imageBaseUrl);
-  if (!draft.cover || alt === undefined) return deps.posts.create(input, "draft");
+  assertPublishReady(input, brief, alt, deps.imageBaseUrl);
+  if (!draft.cover || alt === undefined) return deps.posts.create(input, "draft", brief);
 
   return withUploadedCover(deps.images, { bytes: draft.cover.bytes, alt }, (coverImage) =>
-    deps.posts.create({ ...input, coverImage }, "draft"),
+    deps.posts.create({ ...input, coverImage }, "draft", brief),
   );
 }
 

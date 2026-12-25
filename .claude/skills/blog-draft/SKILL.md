@@ -32,7 +32,7 @@ Turns the next planned topic into a **draft** post the user reviews in `/admin`.
 2. **Research.** Read `src/components/Services.tsx`, `FAQ.tsx`, `PreCare.tsx` and `src/lib/constants.ts` for what the salon actually offers. Then use WebSearch for the topic: prefer dermatology associations, health agencies and peer-reviewed sources over other salons' blogs. Note 2–4 sources worth citing.
 3. **Check for duplicates.** `https://www.solarisbronceado.com/blog/sitemap.xml` lists the published posts. If one already covers the topic, choose a clearly different angle and say so in the report.
 4. **Write the article** (fields and guidelines below).
-5. **Write the image prompt** from the finished article (rules below), plus an alt text of 3–150 characters that describes that scene. Both go in the report; they are not sent to the API.
+5. **Write the image prompt** from the finished article (rules below), plus an alt text of 3–150 characters that describes that scene. Send both in step 6, as `imagePrompt` and `imageAlt`, so they are saved with the draft.
 6. **Submit the draft.** Count every field against its limits first, with a script, because a rejected request ends the run. Build `post.json` with a script too (for example Node's `JSON.stringify`), so the Markdown is escaped correctly. Send it once, expecting a 201:
 
    ```bash
@@ -42,7 +42,7 @@ Turns the next planned topic into a **draft** post the user reviews in `/admin`.
 
    Check that the response's `post.status` is `draft`. The API marks the topic as used by itself.
 7. **Report.**
-   - **Success:** the post's `id` and `adminUrl`, the topic number, target keyword, word count, any claims to double-check and open questions for the owner. Add the image prompt in one code block, the alt text and the image checklist, and remind the user that the post needs a cover before it can be published in `/admin`.
+   - **Success:** the post's `id` and `adminUrl`, the topic number, target keyword, word count, any claims to double-check and open questions for the owner. Add the image prompt in one code block, the alt text and the image checklist (both are also saved with the draft), and remind the user that the post needs a cover before it can be published in `/admin`.
    - **Failure:** the step, endpoint, status and response body, and whether a draft was created (after a POST timeout, say it is unknown and to check `/admin`). If the article was already written, include it in full so the work isn't lost.
 
 ## Post fields
@@ -56,6 +56,8 @@ Turns the next planned topic into a **draft** post the user reviews in `/admin`.
 | `description` | 120–160 characters, unique: keyword + benefit + soft call to action |
 | `slug` | 80 characters max; short, keyword-based, lowercase-with-dashes, no accents |
 | `contentMarkdown` | the article body in Markdown, without front matter or the title |
+| `imagePrompt` | the image prompt from step 5, 3–5,000 characters |
+| `imageAlt` | its alt text, 3–150 characters |
 | `topicNumber` | the topic's `number`, as a number |
 
 ## Writing guidelines

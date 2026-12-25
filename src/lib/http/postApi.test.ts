@@ -7,7 +7,7 @@ import { TopicService } from "@/lib/blog/topicService";
 import { ImageService } from "@/lib/images/imageService";
 import { MongoPostRepository } from "@/lib/storage/mongo/postRepository";
 import { MongoTopicRepository } from "@/lib/storage/mongo/topicRepository";
-import { createPostResponse } from "./postApi";
+import { createPostResponse, listPostsResponse } from "./postApi";
 
 const getDb = setupTestDb();
 const TOKEN = "t".repeat(43);
@@ -23,10 +23,11 @@ const body = (overrides: Record<string, unknown> = {}) => ({
 const pngBase64 = async () =>
   (await sharp({ create: { width: 160, height: 90, channels: 3, background: "#f5a520" } }).png().toBuffer()).toString("base64");
 
-describe("createPostResponse", () => {
+describe("blog posts API", () => {
   let storage: MemoryStorage;
   let posts: PostService;
   let topics: TopicService;
+  let clock: ReturnType<typeof fakeClock>;
 
   const send = (payload: unknown, authorization = `Bearer ${TOKEN}`) =>
     createPostResponse(
@@ -42,7 +43,8 @@ describe("createPostResponse", () => {
     );
 
   beforeEach(async () => {
-    const { now } = fakeClock();
+    clock = fakeClock();
+    const { now } = clock;
     storage = new MemoryStorage(IMAGE_BASE);
     posts = new PostService(new MongoPostRepository(getDb()), now, IMAGE_BASE, new ImageService(storage, IMAGE_BASE));
     topics = new TopicService(new MongoTopicRepository(getDb()), now);
@@ -101,6 +103,72 @@ describe("createPostResponse", () => {
     expect(notImage.status).toBe(422);
     expect(await posts.listForAdmin()).toHaveLength(0);
     expect(storage.objects.size).toBe(0);
+  });
+
+  it("saves the image prompt and alt, or null when missing", async () => {
+    const withBrief = await (await send(body({ imagePrompt: " Photorealistic editorial photograph ", imageAlt: "Piel hidratada" }))).json();
+    expect(await posts.getById(withBrief.post.id)).toMatchObject({
+      imagePrompt: "Photorealistic editorial photograph",
+      imageAlt: "Piel hidratada",
+      coverImage: null,
+    });
+    const without = await (await send(body({ slug: "sin-imagen" }))).json();
+    expect(await posts.getById(without.post.id)).toMatchObject({ imagePrompt: null, imageAlt: null });
+  });
+
+  it("rejects an image prompt or alt outside its limits", async () => {
+    const res = await send(body({ imagePrompt: "x".repeat(5_001), imageAlt: "x" }));
+    expect(res.status).toBe(422);
+    expect(Object.keys((await res.json()).fieldErrors).sort()).toEqual(["imageAlt", "imagePrompt"]);
+    expect(await posts.listForAdmin()).toHaveLength(0);
+  });
+
+  it("keeps the image prompt when the post is edited in the admin", async () => {
+    const { post } = await (await send(body({ imagePrompt: "Editorial photograph", imageAlt: "Piel hidratada" }))).json();
+    const { title, slug, description, seoTitle, contentMarkdown, coverImage } = await posts.getById(post.id);
+    await posts.update(post.id, { title: `${title} hoy`, slug, description, seoTitle, contentMarkdown, coverImage }, "draft");
+    expect(await posts.getById(post.id)).toMatchObject({ imagePrompt: "Editorial photograph", imageAlt: "Piel hidratada" });
+  });
+
+  describe("listing", () => {
+    const list = (query: string, authorization = `Bearer ${TOKEN}`) =>
+      listPostsResponse(new Request(`https://example.com/api/blog/posts${query}`, { headers: { authorization } }), {
+        getToken: () => TOKEN,
+        getPosts: async () => posts,
+      });
+
+    it("returns only drafts, newest first, with exactly the documented fields", async () => {
+      const older = await (await send(body({ slug: "viejo", imagePrompt: "Editorial photograph", imageAlt: "Piel hidratada" }))).json();
+      clock.advance(1_000);
+      const newer = await (await send(body({ slug: "nuevo" }))).json();
+      clock.advance(1_000);
+      const cover = { url: `${IMAGE_BASE}/blog/a.webp`, alt: "Portada", width: 1, height: 1 };
+      await posts.create({ ...body(), slug: "publicado", seoTitle: null, coverImage: cover }, "publish");
+
+      const res = await list("?status=draft");
+      expect(res.status).toBe(200);
+      const { title } = body();
+      expect(await res.json()).toEqual({
+        posts: [
+          { id: newer.post.id, title, imagePrompt: null, imageAlt: null, adminUrl: newer.post.adminUrl, createdAt: "2026-01-01T00:00:01.000Z" },
+          { id: older.post.id, title, imagePrompt: "Editorial photograph", imageAlt: "Piel hidratada", adminUrl: older.post.adminUrl, createdAt: "2026-01-01T00:00:00.000Z" },
+        ],
+      });
+    });
+
+    it("returns null fields for drafts saved before they existed", async () => {
+      const { post } = await (await send(body())).json();
+      await getDb().collection("posts").updateMany({}, { $unset: { imagePrompt: "", imageAlt: "" } });
+      expect((await (await list("?status=draft")).json()).posts).toMatchObject([{ id: post.id, imagePrompt: null, imageAlt: null }]);
+      expect(await posts.getById(post.id)).toMatchObject({ imagePrompt: null, imageAlt: null });
+    });
+
+    it("rejects a missing or unsupported status and bad tokens", async () => {
+      expect(await (await list("?status=draft")).json()).toEqual({ posts: [] });
+      expect((await list("")).status).toBe(422);
+      expect((await list("?status=published")).status).toBe(422);
+      expect((await list("?status=draft", "Bearer wrong")).status).toBe(401);
+    });
   });
 
   it("rejects malformed JSON and bad tokens", async () => {

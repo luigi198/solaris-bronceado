@@ -1,11 +1,11 @@
 import type { Clock } from "@/lib/contracts/auth";
-import type { Post, PostRepository, PostSummary } from "@/lib/contracts/blog";
+import type { DraftSummary, ImageBrief, Post, PostRepository, PostSummary } from "@/lib/contracts/blog";
 import type { ImageRemover } from "@/lib/contracts/images";
 import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { postImageUrls, unreferencedImages } from "./postImages";
 import { POSTS_PER_PAGE } from "./rules";
-import { validatePost, type PostInput, type SaveIntent } from "./validation";
+import { validateImageBrief, validatePost, type PostInput, type SaveIntent } from "./validation";
 
 export type PublishedLookup =
   | { kind: "post"; post: Post }
@@ -18,6 +18,7 @@ export interface PublishedListing {
   totalPages: number;
 }
 
+const NO_IMAGE_BRIEF: ImageBrief = { imagePrompt: null, imageAlt: null };
 const SLUG_TAKEN_MESSAGE = "Ya existe un artículo con este slug.";
 
 export class PostService {
@@ -28,13 +29,14 @@ export class PostService {
     private readonly images: ImageRemover,
   ) {}
 
-  async create(input: PostInput, intent: SaveIntent): Promise<Post> {
-    this.assertValid(input, intent);
+  async create(input: PostInput, intent: SaveIntent, brief: ImageBrief = NO_IMAGE_BRIEF): Promise<Post> {
+    this.assertValid(input, intent, brief);
     await this.assertSlugFree(input.slug);
     const now = new Date(this.clock());
     const post = await this.withSlugConflictMapped(() =>
       this.repo.insert({
         ...input,
+        ...brief,
         previousSlugs: [],
         status: intent === "publish" ? "published" : "draft",
         publishedAt: intent === "publish" ? now : null,
@@ -112,6 +114,10 @@ export class PostService {
     return this.repo.listAll();
   }
 
+  listDrafts(): Promise<DraftSummary[]> {
+    return this.repo.listDrafts();
+  }
+
   /** Public lookup: current slug, an old slug (redirect), or nothing. Drafts are invisible. */
   async findPublished(slug: string): Promise<PublishedLookup> {
     const post = await this.repo.findBySlug(slug);
@@ -136,8 +142,8 @@ export class PostService {
     return this.repo.listPublishedSlugs();
   }
 
-  private assertValid(input: PostInput, intent: SaveIntent): void {
-    const errors = validatePost(input, intent, this.imageBaseUrl);
+  private assertValid(input: PostInput, intent: SaveIntent, brief: ImageBrief = NO_IMAGE_BRIEF): void {
+    const errors = { ...validatePost(input, intent, this.imageBaseUrl), ...validateImageBrief(brief) };
     if (Object.keys(errors).length > 0) throw new ValidationError("Invalid post", errors);
   }
 

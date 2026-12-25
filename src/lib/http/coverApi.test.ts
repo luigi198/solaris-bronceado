@@ -62,6 +62,16 @@ describe("attachCoverResponse", () => {
     expect(revalidations).toBe(0);
   });
 
+  it("prefers the alt text saved with the draft over the title", async () => {
+    const { id } = await posts.create(
+      { title: TITLE, slug: "piel-lista", description: "", seoTitle: null, contentMarkdown: "", coverImage: null },
+      "draft",
+      { imagePrompt: null, imageAlt: "Manos aplicando crema" },
+    );
+    await send(id, { image });
+    expect((await posts.getById(id)).coverImage?.alt).toBe("Manos aplicando crema");
+  });
+
   it("publishes when asked and refreshes the public pages", async () => {
     const { id } = await createDraft();
     const res = await send(id, { image, alt: "Piel hidratada", publish: "true" });

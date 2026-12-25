@@ -6,6 +6,7 @@ export const POST_RULES = {
   description: { publishMin: 120, max: 160, draftMax: 300 },
   content: { publishMin: 300, max: 100_000 },
   imageAlt: { min: 3, max: 150 },
+  imagePrompt: { min: 3, max: 5_000 },
 } as const;
 
 export const POSTS_PER_PAGE = 12;

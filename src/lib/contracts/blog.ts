@@ -12,7 +12,15 @@ export interface PostImage {
   height: number;
 }
 
-export interface Post {
+/** Instructions for making the cover; both null when the post came without them. */
+export interface ImageBrief {
+  /** Prompt for an image generator. */
+  imagePrompt: string | null;
+  /** Suggested alt text for the resulting cover. */
+  imageAlt: string | null;
+}
+
+export interface Post extends ImageBrief {
   id: string;
   slug: string;
   /** Old slugs that 301-redirect to the current one. */
@@ -37,6 +45,8 @@ export type PostSummary = Pick<
   "id" | "slug" | "title" | "description" | "coverImage" | "status" | "publishedAt" | "updatedAt"
 >;
 
+export type DraftSummary = Pick<Post, "id" | "title" | "createdAt" | keyof ImageBrief>;
+
 export interface PublishedPage {
   posts: PostSummary[];
   total: number;
@@ -54,6 +64,8 @@ export interface PostRepository {
   /** True when `slug` is a current or previous slug of a post other than `excludeId`. */
   isSlugTaken(slug: string, excludeId?: string): Promise<boolean>;
   listAll(): Promise<PostSummary[]>;
+  /** Every draft, newest first by creation. */
+  listDrafts(): Promise<DraftSummary[]>;
   listPublished(offset: number, limit: number): Promise<PublishedPage>;
   /** Newest published posts without a total count. */
   listRecentPublished(limit: number): Promise<PostSummary[]>;
